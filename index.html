@@ -149,8 +149,8 @@ input[type=range] { flex: 1; accent-color: var(--blue); cursor: pointer; }
 
 <!-- ═══════════════════════════════════════════════════════════════════════
      PANTALLA DE CONTRASEÑA
-     Para cambiar la contraseña, editá el valor de CLAVE_ACCESO unas líneas
-     más abajo (buscá "CLAVE_ACCESO").
+     La contraseña no está en este archivo (es público): se define en el
+     Apps Script de la planilla. Ver google-apps-script/Code.gs.
      ═══════════════════════════════════════════════════════════════════════ -->
 <div id="login-overlay" style="position:fixed; inset:0; z-index:9999; background:var(--bg);
      display:flex; align-items:center; justify-content:center; flex-direction:column; gap:20px;">
@@ -555,21 +555,45 @@ input[type=range] { flex: 1; accent-color: var(--blue); cursor: pointer; }
 </div>
 
 <script>
-// ═══════════════════════════════════════════════════════════════════════════
-//  CONTRASEÑA DE ACCESO
-//  👉 Para cambiarla, modificá el texto entre comillas de abajo.
-//     Ejemplo: const CLAVE_ACCESO = 'miNuevaClave2026';
-// ═══════════════════════════════════════════════════════════════════════════
-const CLAVE_ACCESO = 'crea2026';
+// ─── ACCESO ──────────────────────────────────────────────────────────────────
+// La contraseña y los datos los controla el Apps Script de la planilla: la página
+// manda lo que se escribió y solo recibe los datos si es correcta.
+// API_URL es la dirección de la implementación (termina en /exec).
+const API_URL = '';
 
-function checkPassword() {
-  const val = document.getElementById('login-input').value;
-  if (val === CLAVE_ACCESO) {
-    sessionStorage.setItem('crea_auth', 'ok');
+async function pedirDatos(clave) {
+  if (!API_URL) throw new Error('falta configurar la dirección de los datos (API_URL)');
+  const resp = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ clave }),
+  });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const data = await resp.json();
+  if (data.ok) return data.filas;
+  const err = new Error(data.error);
+  err.claveIncorrecta = data.error === 'clave incorrecta';
+  throw err;
+}
+
+let filasIniciales = null; // lo que vino al validar la contraseña, para no pedirlo dos veces
+
+async function checkPassword() {
+  const input = document.getElementById('login-input');
+  const error = document.getElementById('login-error');
+  if (!input.value || input.disabled) return;
+  input.disabled = true;
+  error.textContent = 'Verificando…';
+  try {
+    filasIniciales = await pedirDatos(input.value);
+    sessionStorage.setItem('crea_clave', input.value);
+    error.textContent = '';
     showApp();
-  } else {
-    document.getElementById('login-error').textContent = 'Contraseña incorrecta';
-    document.getElementById('login-input').value = '';
+  } catch (e) {
+    error.textContent = e.claveIncorrecta ? 'Contraseña incorrecta' : 'No se pudo entrar: ' + e.message;
+    if (e.claveIncorrecta) input.value = '';
+  } finally {
+    input.disabled = false;
   }
 }
 
@@ -580,15 +604,11 @@ function showApp() {
 }
 
 // Si ya se autenticó en esta sesión, saltear el login
-if (sessionStorage.getItem('crea_auth') === 'ok') {
+if (sessionStorage.getItem('crea_clave')) {
   window.addEventListener('DOMContentLoaded', showApp);
 } else {
   window.addEventListener('DOMContentLoaded', () => document.getElementById('login-input').focus());
 }
-
-// ─── CONFIG ──────────────────────────────────────────────────────────────────
-const SHEET_ID = '1oJzghqfBEsoedhIulgVAbG3D3DFr8lR8OLbJGO-Uttg';
-const SHEET_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv`;
 
 const EMPRESA_COLORS = [
   '#3fb950','#58a6ff','#d29922','#f85149','#bc8cff',
@@ -773,9 +793,9 @@ function groupBy(arr, key) {
 // ─── DATA LOADING ─────────────────────────────────────────────────────────────
 async function loadData() {
   try {
-    const resp = await fetch(SHEET_URL);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const text = await resp.text();
+    const filas = filasIniciales || await pedirDatos(sessionStorage.getItem('crea_clave'));
+    filasIniciales = null;
+    const text = Papa.unparse(filas);
 
     const parsed = Papa.parse(text, { header: true, skipEmptyLines: true,
       transformHeader: h => h.trim() });
@@ -891,11 +911,12 @@ async function loadData() {
       `Último dato: ${lastDate.toLocaleDateString('es-AR',{month:'short',year:'numeric'})} · ${allData.length} registros`;
 
   } catch(e) {
+    if (e.claveIncorrecta) { sessionStorage.removeItem('crea_clave'); location.reload(); return; }
     document.getElementById('loading').innerHTML =
       `<div style="color:var(--red);text-align:center">
         <div style="font-size:20px;margin-bottom:8px">⚠️</div>
         Error al cargar datos: ${e.message}<br>
-        <span style="font-size:12px;color:var(--muted)">Verificá que el Sheet sea público (Cualquier persona con el enlace)</span>
+        <span style="font-size:12px;color:var(--muted)">Probá de nuevo en unos minutos. Si sigue, revisá la implementación del Apps Script.</span>
        </div>`;
   }
 }
